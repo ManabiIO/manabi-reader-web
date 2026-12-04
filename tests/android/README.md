@@ -209,6 +209,20 @@ be `slider-completion-and-automatic-local-save-with-exact-restore`. This exercis
 accessible range completion and the save bridge; it does not prove physical
 drag/rotation/cancellation, spoken TalkBack, or the device/large-text matrix.
 
+### Page-turn reachability failure and directional scrolling
+
+Run [40634714184](https://github.com/ManabiIO/manabi-reader-web/actions/runs/40634714184)
+built the release APK and reached native Settings. Its seed stopped before
+page-turn acceptance: the named Picker's Slide anchor was above the RN scroll
+viewport, while the harness continued scrolling forward. Compose can report
+these virtual descendants as visible and its show-on-screen action need not
+scroll the enclosing RN view. The selector now uses the actual target bounds and
+nearest native scroll viewport to choose backward or forward, then reacquires
+the hierarchy. A visible Picker awaiting its asynchronous selected label stays
+in place. Visibility, name, value, enabled state, menu opening and saved-state
+assertions remain required. Host regressions cover the recorded geometry,
+late labels and rejected scrolling; this does not itself qualify an Android run.
+
 ### Shared page-turn Picker and Statistics TextInput (runtime result pending)
 
 The current gate adds two product journeys. In Page layout, it opens the actual
