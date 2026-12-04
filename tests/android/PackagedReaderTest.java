@@ -482,7 +482,10 @@ public final class PackagedReaderTest {
         assertTrue("A named page-turn field must not resolve to multiple native inputs", anchors.size() <= 1);
         if (anchors.size() == 1) {
           AccessibilityNodeInfo anchor = anchors.get(0);
-          anchor.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId());
+          if (!nativeControlVisible(anchor) && scrollNativeControlIntoView(anchor)) {
+            SystemClock.sleep(200);
+            continue; // Actions change geometry asynchronously; reacquire the hierarchy.
+          }
           if (nativeControlVisible(anchor) && anchor.isEnabled() &&
               expected.contentEquals(anchor.getText() == null ? "" : anchor.getText())) {
             if (!open) return;
@@ -497,12 +500,40 @@ public final class PackagedReaderTest {
                 return;
               }
           }
+        } else {
+          scrollNativeForward(root);
         }
-        scrollNativeForward(root);
       }
       SystemClock.sleep(200);
     }
     throw new AssertionError("Named page-turn picker did not expose its actual value/action: " + expected);
+  }
+
+  /** Compose's virtual ACTION_SHOW_ON_SCREEN does not reliably scroll an RN
+   * ancestor. Choose the direction from the actual target and nearest viewport;
+   * never keep scrolling away from a known offscreen control. */
+  private boolean scrollNativeControlIntoView(AccessibilityNodeInfo control) {
+    Rect bounds = new Rect();
+    control.getBoundsInScreen(bounds);
+    if (bounds.isEmpty()) return false;
+    for (AccessibilityNodeInfo parent = control.getParent(); parent != null; parent = parent.getParent()) {
+      String kind = String.valueOf(parent.getClassName());
+      if (kind.equals("android.webkit.WebView")) return false;
+      if (!parent.isScrollable() || !parent.isVisibleToUser()) continue;
+      Rect viewport = new Rect();
+      parent.getBoundsInScreen(viewport);
+      if (viewport.isEmpty()) continue;
+      int action = 0;
+      if (kind.equals("android.widget.ScrollView")) {
+        if (bounds.bottom <= viewport.top) action = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+        else if (bounds.top >= viewport.bottom) action = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+      } else if (kind.equals("android.widget.HorizontalScrollView")) {
+        if (bounds.right <= viewport.left) action = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+        else if (bounds.left >= viewport.right) action = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+      }
+      if (action != 0) return parent.performAction(action);
+    }
+    return false;
   }
 
   private void collectPickerAnchors(AccessibilityNodeInfo node,

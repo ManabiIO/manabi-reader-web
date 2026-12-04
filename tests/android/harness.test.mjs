@@ -847,12 +847,13 @@ test('actual native-control selectors refuse unrelated, hidden, disabled or repl
     const methods = [
       'awaitPageTurnPicker',
       'collectPickerAnchors',
+      'scrollNativeControlIntoView',
       'focusNativeTextInput',
       'awaitFocusedNativeTextInput',
       'nativeSemanticControl'
     ].map((name) => {
       const start = source.search(
-        new RegExp(`  private (?:void|AccessibilityNodeInfo) ${name}\\(`)
+        new RegExp(`  private (?:void|boolean|AccessibilityNodeInfo) ${name}\\(`)
       );
       const end = source.indexOf('\n  }', start);
       assert.ok(start > 0 && end > start, name);

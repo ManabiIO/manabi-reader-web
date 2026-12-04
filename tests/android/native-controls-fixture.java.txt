@@ -44,6 +44,43 @@ class NativeControlsTest {
     test.awaitPageTurnPicker("None", true);
     assertEquals("Use only the immediate native click owner", 1, owner.clicks);
 
+    // The recorded failing APK exposed the correct Slide value above the RN
+    // ScrollView. The target must cause a backward scroll, not another forward
+    // scan that can never return to it. Test both directions with asynchronous
+    // geometry updates and reacquired nodes, never bypassing visibility.
+    anchor.clickable = true;
+    owner.clickable = false;
+    AccessibilityNodeInfo scroll = node("scroll", "android.widget.ScrollView", "", "", field);
+    scroll.scrollable = true;
+    scroll.bounds = new Rect(0, 88, 320, 616);
+    test.instrumentation.root = node("scroll-root", "Root", "", "", scroll);
+    anchor.bounds = new Rect(33, -739, 287, -683);
+    scroll.scrollTarget = anchor;
+    anchor.text = "Slide";
+    test.awaitPageTurnPicker("Slide", false);
+    assertEquals("Above viewport must scroll backward", 1, scroll.backward);
+    assertEquals("Never scroll away from the known target", 0, scroll.forward);
+    anchor.bounds = new Rect(33, 740, 287, 796);
+    test.awaitPageTurnPicker("Slide", false);
+    assertEquals("Below viewport must scroll forward", 1, scroll.forward);
+    assertEquals("No oscillation after reacquiring visible target", 1, scroll.backward);
+    // Expo's selected label can arrive after its visibility event. Wait in
+    // place for that value instead of scrolling a visible picker away.
+    anchor.text = "";
+    test.instrumentation.pendingLabel = anchor;
+    test.awaitPageTurnPicker("Slide", false);
+    assertEquals("Delayed label leaves viewport unchanged", 1, scroll.forward);
+    assertEquals("Delayed label leaves viewport unchanged", 1, scroll.backward);
+    anchor.bounds = new Rect(33, -739, 287, -683);
+    scroll.acceptScroll = false;
+    rejects(() -> test.awaitPageTurnPicker("Slide", false), "did not expose");
+    assertEquals("Rejected scroll is not a visible control", -739, anchor.bounds.top);
+    scroll.acceptScroll = true;
+    anchor.bounds = new Rect(33, 100, 287, 156);
+    anchor.visible = false;
+    rejects(() -> test.awaitPageTurnPicker("Slide", false), "did not expose");
+    anchor.visible = true;
+
     AccessibilityNodeInfo input = input("search", "", true);
     input.description = "Filter book titles";
     test.instrumentation.root = node("search-root", "Root", "", "", input);
@@ -99,8 +136,16 @@ class NativeControlsTest {
     value.editable = editable;
     return value;
   }
-  // Geometry remains the existing device helper's responsibility.
-  boolean nativeControlVisible(AccessibilityNodeInfo value) { return value.visible; }
+  // The fixture models the viewport boundary; the real helper additionally
+  // clips all ancestor viewports and the screen on the Android device.
+  boolean nativeControlVisible(AccessibilityNodeInfo value) {
+    if (!value.visible || value.bounds.isEmpty()) return false;
+    for (AccessibilityNodeInfo parent = value.parent; parent != null; parent = parent.parent) {
+      if (parent.scrollable && (value.bounds.bottom <= parent.bounds.top ||
+          value.bounds.top >= parent.bounds.bottom)) return false;
+    }
+    return true;
+  }
   boolean scrollNativeForward(AccessibilityNodeInfo root) { return false; }
   void awaitAccessibleText(String label) {
     assertTrue("Wait for an actual opposite picker option", label.equals("Slide") || label.equals("None"));
@@ -117,17 +162,45 @@ class NativeControlsTest {
     static void sleep(long duration) { time += duration; }
   }
   static class Instrumentation {
-    AccessibilityNodeInfo root;
+    AccessibilityNodeInfo root, pendingLabel;
+    int labelReads;
     Instrumentation getUiAutomation() { return this; }
-    AccessibilityNodeInfo getRootInActiveWindow() { return root; }
+    AccessibilityNodeInfo getRootInActiveWindow() {
+      if (pendingLabel != null && ++labelReads >= 3) {
+        pendingLabel.text = "Slide";
+        pendingLabel = null;
+      }
+      applyPendingScroll(root);
+      return root;
+    }
+    void applyPendingScroll(AccessibilityNodeInfo node) {
+      if (node == null) return;
+      if (node.pendingScroll) {
+        node.pendingScroll = false;
+        node.scrollTarget.bounds = new Rect(33, node.bounds.top + 20, 287, node.bounds.top + 76);
+      }
+      for (AccessibilityNodeInfo child : node.children) applyPendingScroll(child);
+    }
+  }
+  static class Rect {
+    int left, top, right, bottom;
+    Rect() {}
+    Rect(int left, int top, int right, int bottom) {
+      this.left = left; this.top = top; this.right = right; this.bottom = bottom;
+    }
+    void set(Rect other) { left = other.left; top = other.top; right = other.right; bottom = other.bottom; }
+    boolean isEmpty() { return right <= left || bottom <= top; }
   }
   static class AccessibilityNodeInfo {
-    static final int ACTION_CLICK = 16, ACTION_FOCUS = 1;
+    static final int ACTION_CLICK = 16, ACTION_FOCUS = 1,
+        ACTION_SCROLL_FORWARD = 4096, ACTION_SCROLL_BACKWARD = 8192;
     final String id, kind;
     String text, description;
     boolean editable, clickable, focused, enabled = true, visible = true;
-    int clicks;
-    AccessibilityNodeInfo parent;
+    int clicks, forward, backward;
+    boolean scrollable, acceptScroll = true, pendingScroll;
+    Rect bounds = new Rect(0, 0, 320, 640);
+    AccessibilityNodeInfo parent, scrollTarget;
     List<AccessibilityNodeInfo> children = new ArrayList<>();
     AccessibilityNodeInfo(String id, String kind, String text, String description) {
       this.id = id; this.kind = kind; this.text = text; this.description = description;
@@ -140,6 +213,9 @@ class NativeControlsTest {
     AccessibilityNodeInfo getChild(int index) { return children.get(index); }
     int getChildCount() { return children.size(); }
     boolean isEnabled() { return enabled; }
+    boolean isVisibleToUser() { return visible; }
+    boolean isScrollable() { return scrollable; }
+    void getBoundsInScreen(Rect result) { result.set(bounds); }
     boolean isEditable() { return editable; }
     boolean isClickable() { return clickable; }
     boolean isFocused() { return focused; }
@@ -147,6 +223,12 @@ class NativeControlsTest {
     boolean performAction(int action) {
       if (action == ACTION_FOCUS) { focused = true; return true; }
       if (action == ACTION_CLICK && clickable) { clicks++; return true; }
+      if (action == ACTION_SCROLL_FORWARD || action == ACTION_SCROLL_BACKWARD) {
+        if (!scrollable || !acceptScroll) return false;
+        if (action == ACTION_SCROLL_FORWARD) forward++; else backward++;
+        pendingScroll = true;
+        return true;
+      }
       return action == AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId();
     }
     @Override public boolean equals(Object value) {

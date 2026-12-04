@@ -5,8 +5,7 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { Host, TextInput, useNativeState, type TextInputRef } from '@expo/ui';
-import { useUiTheme } from '../../shared-ui/theme';
+import { TextField, type TextFieldRef } from '../../shared-ui/TextField';
 
 export interface ThemeEditorInputProps {
   label: string;
@@ -26,36 +25,20 @@ export function ThemeEditorInput({
   placeholder,
   error
 }: ThemeEditorInputProps) {
-  const theme = useUiTheme();
-  const nativeValue = useNativeState(value);
-  const input = useRef<TextInputRef>(null);
+  const input = useRef<TextFieldRef>(null);
   useEffect(() => {
     if (error) input.current?.focus();
   }, [error]);
-  useEffect(() => {
-    nativeValue.value = value;
-  }, [value, nativeValue]);
   return (
-    <Host
-      matchContents={{ vertical: true }}
-      colorScheme={theme.mode}
-      seedColor={theme.seedColor}
+    <TextField
+      ref={input}
       accessibilityLabel={label}
+      value={value}
+      editable={!disabled}
+      placeholder={placeholder ?? label}
+      maxLength={1024}
+      onChangeText={onChange}
       style={{ minHeight: 48, width: '100%' }}
-    >
-      <TextInput
-        ref={input}
-        value={nativeValue}
-        editable={!disabled}
-        placeholder={placeholder ?? label}
-        autoCapitalize="none"
-        autoCorrect={false}
-        maxLength={1024}
-        onChangeText={(next) => {
-          nativeValue.value = next;
-          onChange(next);
-        }}
-      />
-    </Host>
+    />
   );
 }
