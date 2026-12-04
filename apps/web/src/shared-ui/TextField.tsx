@@ -4,13 +4,19 @@
  * All rights reserved.
  */
 
-import { useLayoutEffect, useReducer } from 'react';
+import { useImperativeHandle, useLayoutEffect, useReducer, useRef, type Ref } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
-import { Host, TextInput, useNativeState } from '@expo/ui';
+import { Host, TextInput, useNativeState, type TextInputRef } from '@expo/ui';
 import { fillMaxWidth, semantics } from '@expo/ui/jetpack-compose/modifiers';
 import { FieldFrame } from './FieldFrame';
 import { useUiTheme } from './theme';
+/** Focus only: values and clearing remain controlled by the owner. */
+export interface TextFieldRef {
+  focus(): void;
+  blur(): void;
+}
 export interface TextFieldProps {
+  ref?: Ref<TextFieldRef>;
   label?: string;
   value: string;
   onChangeText(value: string): void;
@@ -25,9 +31,11 @@ export interface TextFieldProps {
   onBlur?(): void;
   min?: string | number;
   max?: string | number;
+  maxLength?: number;
   step?: string | number;
 }
 export function TextField({
+  ref,
   label,
   value,
   onChangeText,
@@ -35,12 +43,22 @@ export function TextField({
   editable = true,
   style,
   accessibilityLabel,
+  onSubmitEditing,
   min: _min,
   max: _max,
   step: _step,
   ...props
 }: TextFieldProps) {
   const { colors, mode, seedColor } = useUiTheme();
+  const input = useRef<TextInputRef>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => input.current?.focus(),
+      blur: () => input.current?.blur()
+    }),
+    []
+  );
   const nativeValue = useNativeState(value);
   const [, reconcileEdit] = useReducer((revision: number) => revision + 1, 0);
   // Expo's observable is the native edit buffer; the owner still controls the
@@ -60,6 +78,7 @@ export function TextField({
       >
         <TextInput
           {...props}
+          ref={input}
           value={nativeValue}
           onChangeText={(next) => {
             if (editable) onChangeText(next);
@@ -67,6 +86,13 @@ export function TextField({
             // the owner rejects this edit and keeps its existing value.
             reconcileEdit();
           }}
+          onSubmitEditing={
+            onSubmitEditing
+              ? () => {
+                  if (editable) onSubmitEditing();
+                }
+              : undefined
+          }
           editable={editable}
           keyboardType={type === 'number' ? 'decimal-pad' : 'default'}
           returnKeyType={type === 'search' ? 'search' : undefined}

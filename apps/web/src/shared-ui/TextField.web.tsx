@@ -4,12 +4,14 @@
  * All rights reserved.
  */
 
+import { useImperativeHandle, useRef } from 'react';
 import type { TextFieldProps } from './TextField';
 import { FieldFrame } from './FieldFrame';
 // Expo UI 58's universal input cannot express HTML date/number constraints or
 // suppress its RNW blur-on-Enter behavior. Keep this bounded form-input leaf so
 // browser validation, submission and focus retention remain native to the web.
 export function TextField({
+  ref,
   label,
   value,
   onChangeText,
@@ -21,16 +23,28 @@ export function TextField({
   onSubmitEditing,
   ...props
 }: TextFieldProps) {
+  const input = useRef<HTMLInputElement>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => input.current?.focus(),
+      blur: () => input.current?.blur()
+    }),
+    []
+  );
   return (
     <FieldFrame label={label} style={style}>
       <input
         {...props}
+        ref={input}
         type={type}
         value={value}
-        onChange={(event) => onChangeText(event.target.value)}
+        onChange={(event) => {
+          if (editable) onChangeText(event.target.value);
+        }}
         disabled={!editable}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') onSubmitEditing?.();
+          if (editable && event.key === 'Enter') onSubmitEditing?.();
         }}
         aria-label={accessibilityLabel ?? label}
         data-testid={testID}

@@ -4,10 +4,10 @@
  * All rights reserved.
  */
 
-import { semantics } from '@expo/ui/jetpack-compose/modifiers';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert } from 'react-native';
-import { Host, TextInput, useNativeState } from '@expo/ui';
+import { Host } from '@expo/ui';
+import { TextField } from '../shared-ui/TextField';
 import { ExpoButton as Button } from '../shared-ui/ExpoButton';
 import { Dialog } from '../shared-ui/ModalSurface';
 import { ActionButton } from '../shared-ui/ActionButton';
@@ -51,7 +51,6 @@ export function NativeFontManager({
     [error, setError] = useState(''),
     [needsRefresh, setNeedsRefresh] = useState(false);
   const [view, setView] = useState<FontManagerView>('Stored');
-  const name = useNativeState('');
   const [nameText, setNameText] = useState('');
   const nameRevision = useRef(0);
   const current = () => mounted.current && active.current === lifetime && !lifetime.signal.aborted;
@@ -92,7 +91,6 @@ export function NativeFontManager({
     if (started.current !== lifetime) {
       started.current = lifetime;
       nameRevision.current++;
-      name.value = '';
       setNameText('');
       setView('Stored');
       setData(undefined);
@@ -196,28 +194,18 @@ export function NativeFontManager({
           busy={busy}
           help="WOFF2, WOFF, TTF or OTF. Native transfers are limited to 256 MB. Your original file is not changed."
           nameInput={
-            <Host
-              matchContents={{ vertical: true }}
-              colorScheme={colors.mode}
-              seedColor={colors.seedColor}
+            <TextField
               accessibilityLabel="Font name"
+              value={nameText}
+              placeholder="Font name"
+              maxLength={200}
+              editable={!disabled}
               style={{ width: '100%', minHeight: 48 }}
-            >
-              <TextInput
-                modifiers={[semantics({ contentDescription: 'Font name' })]}
-                value={name}
-                placeholder="Font name"
-                maxLength={200}
-                editable={!disabled}
-                autoCapitalize="none"
-                autoCorrect={false}
-                onChangeText={(value) => {
-                  nameRevision.current++;
-                  name.value = value;
-                  setNameText(value);
-                }}
-              />
-            </Host>
+              onChangeText={(value) => {
+                nameRevision.current++;
+                setNameText(value);
+              }}
+            />
           }
           submit={
             <Host matchContents colorScheme={colors.mode} seedColor={colors.seedColor}>
@@ -233,7 +221,6 @@ export function NativeFontManager({
                     return command('settings.fonts.read', {});
                   }, true).then((saved) => {
                     if (saved && current() && nameRevision.current === revision) {
-                      name.value = '';
                       setNameText('');
                       setView('Stored');
                     }

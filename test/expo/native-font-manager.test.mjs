@@ -43,7 +43,7 @@ const compiled = await build({
           loader: 'js',
           contents:
             path === '@expo/ui/jetpack-compose/modifiers'
-              ? `export const semantics=value=>({type:'semantics',...value});`
+              ? `export const semantics=value=>({type:'semantics',...value});export const fillMaxWidth=()=>({type:'fillMaxWidth'});`
               : path === 'expo-router'
                 ? `export const Link=()=>null;`
                 : path === 'react-native-safe-area-context'
@@ -55,7 +55,7 @@ const compiled = await build({
                       : path === 'runtime'
                         ? `export const useReaderRuntime=()=>globalThis.__fontRuntime;`
                         : path === '@expo/ui'
-                          ? `import React from 'react'; export const Icon=()=>null; export const Host=({children})=>React.createElement('div',{},children);export const Button=({label,onPress,disabled})=>React.createElement('button',{onClick:onPress,disabled},label); export const TextInput=({value,onChangeText,placeholder,editable,modifiers})=>React.createElement('input',{'aria-label':modifiers?.find(item=>item.type==='semantics')?.contentDescription,value:value.value,disabled:editable===false,onInput:e=>onChangeText(e.currentTarget.value),onChange:()=>{}});export const useNativeState=value=>React.useRef({value}).current;`
+                          ? `import React from 'react'; export const Icon=()=>null; export const Host=({children})=>React.createElement('div',{},children);export const Button=({label,onPress,disabled})=>React.createElement('button',{onClick:onPress,disabled},label); export const TextInput=({value,onChangeText,placeholder,editable,modifiers,maxLength})=>{const current=React.useSyncExternalStore(value.subscribe,()=>value.value);return React.createElement('input',{'aria-label':modifiers?.find(item=>item.type==='semantics')?.contentDescription,maxLength,value:current,disabled:editable===false,onInput:e=>{value.value=e.currentTarget.value;onChangeText(e.currentTarget.value)},onChange:()=>{}})};export const useNativeState=value=>{const ref=React.useRef();if(!ref.current){let current=value;const listeners=new Set();ref.current={get value(){return current},set value(next){if(next!==current){current=next;listeners.forEach(fn=>fn())}},subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)}};}return ref.current;};`
                           : `import React from 'react'; export const alerts=[]; export const Alert={alert:(...args)=>alerts.push(args)};export const View=({children})=>React.createElement('div',{},children);export const Text=({children,style})=>React.createElement('span',{style},children);export const ScrollView=View,Modal=View;export const Platform={OS:'android'};export const StyleSheet={create:v=>v,flatten:v=>Array.isArray(v)?Object.assign({},...v.map(x=>StyleSheet.flatten(x))):v};export const Pressable=({children,onPress,disabled,accessibilityLabel,accessibilityState,style,ref})=>React.createElement('button',{ref,onClick:onPress,disabled,'aria-label':accessibilityLabel,'aria-pressed':accessibilityState?.selected,style:StyleSheet.flatten(typeof style==='function'?style({pressed:false}):style)},typeof children==='function'?children({pressed:false}):children);`
         }));
       }
@@ -287,4 +287,31 @@ test('an acknowledged import returns to Stored without selecting the imported fo
   assert.equal(f.calls.filter((call) => call.method === 'settings.fonts.action').length, 0);
   assert.equal(f.changes, 1);
   assert.equal(f.closeCount, 0);
+});
+
+test('a pending native import ignores disabled name edits and an account replacement resets the draft', async (t) => {
+  const pending = deferred();
+  const imported = [];
+  const f = await fixture(t, {
+    importFont: async (name) => {
+      imported.push(name);
+      return pending.promise;
+    }
+  });
+  await act(async () => f.button('Custom font views: Add font').click());
+  const input = document.querySelector('input');
+  assert.equal(input.maxLength, 200);
+  await f.input('Owned name');
+  await act(async () => f.button('Choose font file and save').click());
+  await f.input('Late disabled name');
+  assert.equal(input.value, 'Owned name');
+  assert.deepEqual(imported, ['Owned name']);
+  globalThis.__fontRuntime.snapshot = { session: 'new-owner', epoch: 1 };
+  await act(async () => f.render());
+  assert.equal(document.querySelector('input'), null);
+  await act(async () => f.button('Custom font views: Add font').click());
+  assert.equal(document.querySelector('input').value, '');
+  await act(async () => pending.resolve(true));
+  assert.equal(f.changes, 0, 'A retired owner cannot report a successful import');
+  assert.equal(document.querySelector('input').value, '');
 });

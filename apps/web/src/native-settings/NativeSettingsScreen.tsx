@@ -23,8 +23,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
-import { Host, TextInput, useNativeState } from '@expo/ui';
-import { semantics } from '@expo/ui/jetpack-compose/modifiers';
+import { Host } from '@expo/ui';
+import { TextField } from '../shared-ui/TextField';
 import { SettingsFontChoices } from '../features/settings/SettingsFontChoices';
 import { SettingsThemeEditor } from '../features/settings/SettingsThemeEditor';
 import { themeCopyOptions } from '../features/settings/theme-editor';
@@ -106,7 +106,6 @@ function DraftInput({
   onChange,
   disabled,
   number = false,
-  colors,
   placeholder
 }: {
   label: string;
@@ -114,36 +113,19 @@ function DraftInput({
   onChange(value: string): void;
   disabled?: boolean;
   number?: boolean;
-  colors: Colors;
   placeholder?: string;
 }) {
-  const nativeValue = useNativeState(value);
-  useEffect(() => {
-    nativeValue.value = value;
-  }, [value, nativeValue]);
   return (
-    <Host
-      matchContents={{ vertical: true }}
-      colorScheme={colors.mode}
-      seedColor={colors.seedColor}
+    <TextField
       accessibilityLabel={label}
+      value={value}
+      onChangeText={onChange}
+      editable={!disabled}
+      placeholder={placeholder ?? label}
+      type={number ? 'number' : 'text'}
+      maxLength={1024}
       style={styles.input}
-    >
-      <TextInput
-        modifiers={[semantics({ contentDescription: label })]}
-        value={nativeValue}
-        editable={!disabled}
-        placeholder={placeholder ?? label}
-        keyboardType={number ? 'decimal-pad' : 'default'}
-        autoCapitalize="none"
-        autoCorrect={false}
-        maxLength={1024}
-        onChangeText={(next) => {
-          nativeValue.value = next;
-          onChange(next);
-        }}
-      />
-    </Host>
+    />
   );
 }
 function Card({ colors, children }: { colors: Colors; children: ReactNode }) {
@@ -332,7 +314,6 @@ export function NativeSettingFieldEditor({
               onChange={edit}
               disabled={disabled}
               number={field.kind === 'number'}
-              colors={colors}
               placeholder={field.nullable ? 'Default' : undefined}
             />
             <View style={styles.row}>

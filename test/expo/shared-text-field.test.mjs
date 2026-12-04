@@ -48,15 +48,17 @@ class ObservableState {
 }
 export const requireNativeModule=()=>({ObservableState});
 export const useReleasingSharedObject=(factory)=>{const ref=useRef(null);if(!ref.current)ref.current=factory();return ref.current;};`;
-const nativeBoundary = `import React,{useSyncExternalStore} from 'react';
+const nativeBoundary = `import React,{useImperativeHandle,useRef,useSyncExternalStore} from 'react';
 export const inspected={field:null,host:null};
 export {useNativeState} from '${expoSource}/State/useNativeState.ts';
 export const Host=({children,...props})=>{inspected.host=props;return <div data-host="true">{children}</div>;};
 export function BasicTextField(props){
   inspected.field=props;
+  const input=useRef(null);
+  useImperativeHandle(props.ref,()=>({focus:()=>input.current?.focus(),blur:()=>input.current?.blur()}),[]);
   const value=useSyncExternalStore(props.value.subscribe,()=>props.value.value);
   const label=props.modifiers.find(item=>item.$type==='semantics')?.contentDescription;
-  return <><input aria-label={label} value={value} readOnly={props.readOnly} autoFocus={props.autoFocus}
+  return <><input ref={input} aria-label={label} maxLength={props.maxLength} value={value} readOnly={props.readOnly} autoFocus={props.autoFocus}
     onInput={event=>{props.value.fromNative(event.currentTarget.value);props.onValueChange?.(event.currentTarget.value);}}
     onFocus={()=>props.onFocusChanged?.(true)} onBlur={()=>props.onFocusChanged?.(false)}/>{props.children}</>;
 }
@@ -72,6 +74,7 @@ async function bundle(native) {
       contents: native
         ? `export {TextField} from './apps/web/src/shared-ui/TextField.tsx';
            export {TextEntry} from './apps/web/src/shared-ui/TextEntry.tsx';
+           export {ThemeEditorInput} from './apps/web/src/features/settings/theme-editor-input.tsx';
            export {UiThemeProvider,createUiTheme} from './apps/web/src/shared-ui/theme';
            export {inspected} from '@expo/ui/jetpack-compose';`
         : `export {TextField} from './apps/web/src/shared-ui/TextField.web.tsx';
@@ -436,6 +439,99 @@ test('universal Android entry uses actual Compose password transformation, multi
   assert.equal(native.inspected.field.singleLine, false);
   assert.equal(native.inspected.field.minLines, 4);
   assert.equal(native.inspected.field.maxLength, 256);
+});
+
+test('shared focus-only refs address the existing native and web inputs without owning values', async (t) => {
+  for (const [platform, module] of [
+    ['native', native],
+    ['web', web]
+  ]) {
+    const { container, render } = mount(t);
+    const ref = React.createRef();
+    let submits = 0;
+    const changes = [];
+    const show = (props) =>
+      render(
+        h(module.TextField, {
+          ref,
+          value: 'Original',
+          label: 'Rename',
+          maxLength: 200,
+          onChangeText: (value) => changes.push(value),
+          onSubmitEditing: () => submits++,
+          ...props
+        })
+      );
+    await show();
+    const input = container.querySelector('input'),
+      handle = ref.current;
+    assert.deepEqual(Object.keys(handle).sort(), ['blur', 'focus']);
+    assert.equal(input.maxLength, 200);
+    await act(async () => handle.focus());
+    assert.equal(document.activeElement, input);
+    await show({ value: 'Reset', editable: false });
+    assert.equal(ref.current, handle);
+    assert.equal(container.querySelector('input'), input);
+    assert.equal(input.value, 'Reset');
+    await act(async () => edit(input, 'Disabled edit'));
+    if (platform === 'native')
+      await act(async () => native.inspected.field.keyboardActions.onDone());
+    else
+      await act(async () =>
+        input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      );
+    assert.deepEqual(changes, []);
+    assert.equal(submits, 0);
+    assert.equal(input.value, 'Reset');
+    await show({ value: 'Reset' });
+    await act(async () => handle.blur());
+    assert.notEqual(document.activeElement, input);
+  }
+});
+
+test('native theme editor uses the shared labeled field, focuses errors and reconciles rejected or disabled edits', async (t) => {
+  const { container, render } = mount(t);
+  let reset;
+  const changes = [];
+  function Fixture({ error, disabled = false, reject = false }) {
+    const [value, setValue] = React.useState('Original');
+    reset = setValue;
+    return h(
+      native.UiThemeProvider,
+      { appearance: 'dark' },
+      h(native.ThemeEditorInput, {
+        label: 'Theme name',
+        value,
+        error,
+        disabled,
+        onChange(next) {
+          changes.push(next);
+          if (!reject) setValue(next);
+        }
+      })
+    );
+  }
+  await render(h(Fixture));
+  const input = container.querySelector('input');
+  assert.equal(input.getAttribute('aria-label'), 'Theme name');
+  assert.equal(input.maxLength, 1024);
+  assert.equal(native.inspected.host.colorScheme, 'dark');
+  assert.equal(container.querySelector('[data-placeholder]').textContent, 'Theme name');
+  await render(h(Fixture, { error: 'A theme with this name exists' }));
+  assert.equal(document.activeElement, input);
+  await act(async () => edit(input, 'New name'));
+  assert.equal(input.value, 'New name');
+  await render(h(Fixture, { reject: true }));
+  await act(async () => edit(input, 'Rejected name'));
+  assert.equal(input.value, 'New name');
+  await render(h(Fixture, { disabled: true }));
+  await act(async () => edit(input, 'Late disabled callback'));
+  assert.equal(input.value, 'New name');
+  assert.deepEqual(changes, ['New name', 'Rejected name']);
+  await act(async () => reset('From owner'));
+  assert.equal(input.value, 'From owner');
+  assert.equal(container.querySelector('input'), input);
+  assert.equal(document.activeElement, input);
 });
 
 test.after(() => dom.window.close());
